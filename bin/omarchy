@@ -64,6 +64,7 @@ GROUP_DESCRIPTIONS[drive]="Drive selection and encryption"
 GROUP_DESCRIPTIONS[file]="File selection helpers"
 GROUP_DESCRIPTIONS[font]="Font management"
 GROUP_DESCRIPTIONS[games]="Game launchers and helpers"
+GROUP_DESCRIPTIONS[gpu]="Opt-in GPU driver backend management"
 GROUP_DESCRIPTIONS[hibernation]="Hibernation setup and removal"
 GROUP_DESCRIPTIONS[hook]="User hook runner"
 GROUP_DESCRIPTIONS[hw]="Hardware detection"
@@ -384,7 +385,7 @@ register_command_files() {
 
   local key route fallback_route group name summary usage args subcommands_raw
   local examples aliases requires_sudo hidden has_summary metadata_errors
-  local subcommands sub_entry alias_route
+  local subcommands alias_route
   local -a alias_routes
 
   while IFS=$'\x1f' read -r \
@@ -1050,6 +1051,7 @@ show_commands_markdown() {
     rows=""
     append_command_rows rows "$key" "${COMMAND_ROUTE[$key]}"
     while IFS=$'\t' read -r usage summary; do
+      # shellcheck disable=SC2016 # markdown table backticks are literal
       printf '| `%s` | `%s` | %s |\n' \
         "$(markdown_escape "$usage")" \
         "$(markdown_escape "${COMMAND_BINARY[$key]}")" \
@@ -1286,7 +1288,7 @@ show_command_help() {
   local key="$1"
   local aliases="${COMMAND_ALIASES[$key]}"
   local examples="${COMMAND_EXAMPLES[$key]}"
-  local args="${COMMAND_ARGS[$key]}"
+  local command_args="${COMMAND_ARGS[$key]}"
   local example=""
   local alias=""
   local rows=""
@@ -1301,10 +1303,10 @@ show_command_help() {
   echo ""
   echo "${COMMAND_SUMMARY[$key]}"
 
-  if [[ -z ${COMMAND_SUBCOMMANDS[$key]} && -n $args ]]; then
+  if [[ -z ${COMMAND_SUBCOMMANDS[$key]} && -n $command_args ]]; then
     echo ""
     echo "Arguments:"
-    echo "  $args"
+    echo "  $command_args"
   fi
 
   if [[ -n $examples ]]; then
@@ -1351,7 +1353,6 @@ resolve_route() {
     if [[ -n $key ]]; then
       RESOLVED_KEY="$key"
       RESOLVED_COUNT="$prefix_count"
-      RESOLVED_ROUTE="$route"
       return 0
     fi
   done
