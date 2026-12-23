@@ -1671,4 +1671,53 @@ assert_etc_unchanged "arch apply twice changes nothing"
   fail "arch apply twice writes no marker, state or backup"
 pass "arch apply twice is a side-effect-free no-op"
 
+# ── kernel coverage and post-install module ownership ────────────────────────
+
+setup_scenario open systemd-boot v4 stock
+TEST_BACKEND=cachyos
+mkdir -p "$SCEN/lib/modules/6.12.9-arch1-1"
+printf 'linux-lts\n' >"$SCEN/lib/modules/6.12.9-arch1-1/pkgbase"
+status=0
+run_cli apply >"$SCEN/kernel-coverage.out" 2>&1 || status=$?
+(( status != 0 )) || fail "an unsupported installed kernel fails closed"
+assert_contains "$(cat "$SCEN/kernel-coverage.out")" "has no prebuilt NVIDIA module plan" "the kernel-coverage refusal names the kernel"
+assert_etc_unchanged "kernel-coverage refusal changes nothing"
+[[ ! -e $SCEN/etc/omarchy/gpu-backend && ! -e $SCEN/var/lib/omarchy/gpu-backend/state ]] ||
+  fail "kernel-coverage refusal writes no marker or state"
+assert_no_transaction "kernel-coverage refusal runs no transaction"
+pass "an installed kernel without a prebuilt NVIDIA module plan fails closed before mutation"
+
+setup_scenario open systemd-boot v4 stock
+TEST_BACKEND=cachyos
+export STUB_BAD_OWNER=1
+status=0
+run_cli apply >"$SCEN/bad-owner.out" 2>&1 || status=$?
+unset STUB_BAD_OWNER
+(( status != 0 )) || fail "a module file with the wrong owner triggers rollback"
+assert_contains "$(cat "$SCEN/bad-owner.out")" "is not owned by linux-cachyos-nvidia-open" "wrong module ownership is reported"
+assert_rolled_back_clean "module-ownership rollback"
+pass "post-install verification rejects a module file not owned by the CachyOS module package"
+
+setup_scenario open systemd-boot v4 stock
+TEST_BACKEND=cachyos
+export STUB_DKMS_SHADOW=1
+status=0
+run_cli apply >"$SCEN/dkms-shadow.out" 2>&1 || status=$?
+unset STUB_DKMS_SHADOW
+(( status != 0 )) || fail "a DKMS shadow module triggers rollback"
+assert_contains "$(cat "$SCEN/dkms-shadow.out")" "DKMS NVIDIA modules shadow" "DKMS shadowing is reported"
+assert_rolled_back_clean "DKMS-shadow rollback"
+pass "post-install verification rejects DKMS modules shadowing the CachyOS prebuilt modules"
+
+setup_scenario open systemd-boot v4 stock
+TEST_BACKEND=cachyos
+export STUB_BAD_MODINFO=1
+status=0
+run_cli apply >"$SCEN/bad-modinfo.out" 2>&1 || status=$?
+unset STUB_BAD_MODINFO
+(( status != 0 )) || fail "a wrong modinfo path triggers rollback"
+assert_contains "$(cat "$SCEN/bad-modinfo.out")" "does not resolve into" "the modinfo resolution failure is reported"
+assert_rolled_back_clean "modinfo rollback"
+pass "post-install verification requires modinfo to resolve each module into extramodules"
+
 echo "nvidia-backend tests passed"
