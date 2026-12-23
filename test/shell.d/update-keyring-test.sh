@@ -1,5 +1,6 @@
 #!/bin/bash
 
+# shellcheck disable=SC1007,SC1091,SC2015,SC2016 # long-standing test fixture patterns
 set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"

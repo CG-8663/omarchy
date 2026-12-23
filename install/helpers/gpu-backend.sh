@@ -118,9 +118,10 @@ omarchy_gpu_branch() {
   ids_open=" $(printf '%s' "$OMARCHY_GPU_OPEN_EXTRA_IDS" | tr '\n' ' ') "
 
   OMARCHY_GPU_BRANCH_DEVICES=""
+  OMARCHY_GPU_BRANCH=""
 
   if omarchy-hw-aarch64-n1x || ! omarchy-hw-x86 || ! omarchy-hw-nvidia; then
-    printf 'none\n'
+    omarchy_gpu_branch_emit none
     return 0
   fi
 
@@ -161,12 +162,18 @@ omarchy_gpu_branch() {
   done
 
   if ((count == 0)); then
-    printf 'none\n'
+    omarchy_gpu_branch_emit none
   elif ((mixed)); then
-    printf 'mixed\n'
+    omarchy_gpu_branch_emit mixed
   else
-    printf '%s\n' "$first_branch"
+    omarchy_gpu_branch_emit "$first_branch"
   fi
+}
+
+omarchy_gpu_branch_emit() {
+  # shellcheck disable=SC2034 # read by callers after running omarchy_gpu_branch
+  OMARCHY_GPU_BRANCH=$1
+  printf '%s\n' "$1"
 }
 
 omarchy_gpu_flags_include_all() {
@@ -447,7 +454,10 @@ omarchy_gpu_write_file() {
     rm -f "$tmp"
     return 1
   }
-  mv -f "$tmp" "$file"
+  if ! mv -f "$tmp" "$file"; then
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 # Appends the managed bottom Include block to a pacman.conf copy, removing any

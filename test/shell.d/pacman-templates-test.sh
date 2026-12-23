@@ -1,5 +1,6 @@
 #!/bin/bash
 
+# shellcheck disable=SC1091,SC2016,SC2043,SC2086,SC2115,SC2154,SC2336 # long-standing test fixture patterns
 set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
@@ -368,9 +369,9 @@ mkdir -p "$gen_root/etc/pacman.d"
   printf '\n'
   omarchy_gpu_bottom_include_block
 } >"$gen_root/etc/pacman.conf"
-printf 'Server = https://mirror.example/$repo/os/$arch\n' >"$gen_root/etc/pacman.d/stub-mirrorlist"
-printf 'Server = https://cdn77.cachyos.org/repo/$arch/$repo\n' >"$gen_root/etc/pacman.d/cachyos-mirrorlist"
-printf 'Server = https://cdn77.cachyos.org/repo/$arch_v4/$repo\n' >"$gen_root/etc/pacman.d/cachyos-v4-mirrorlist"
+printf 'Server = https://mirror.example/%s/os/%s\n' "\$repo" "\$arch" >"$gen_root/etc/pacman.d/stub-mirrorlist"
+printf 'Server = https://cdn77.cachyos.org/repo/%s/%s\n' "\$arch" "\$repo" >"$gen_root/etc/pacman.d/cachyos-mirrorlist"
+printf 'Server = https://cdn77.cachyos.org/repo/%s/%s\n' "\$arch_v4" "\$repo" >"$gen_root/etc/pacman.d/cachyos-v4-mirrorlist"
 omarchy_gpu_render_repo_file mirrorlist cachyos-v4 cachyos >"$gen_root/etc/pacman.d/omarchy-cachyos-repos.conf"
 sed -i "s|/etc/pacman.d/|$gen_root/etc/pacman.d/|g" "$gen_root/etc/pacman.conf" "$gen_root/etc/pacman.d/omarchy-cachyos-repos.conf"
 repos=$(pacman-conf --config "$gen_root/etc/pacman.conf" --repo-list | tr '\n' ' ')

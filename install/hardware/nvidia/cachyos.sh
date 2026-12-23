@@ -75,6 +75,7 @@ omarchy_cachyos_lock() {
       omarchy_cachyos_error "another GPU backend operation is still running"
       return 1
     fi
+    OMARCHY_GPU_LOCK_FD=1
   else
     local lockdir=$OMARCHY_GPU_LOCK_FILE.d tries=0
     until mkdir "$lockdir" 2>/dev/null; do
@@ -94,7 +95,10 @@ omarchy_cachyos_unlock() {
     rmdir "$OMARCHY_GPU_LOCK_DIR" 2>/dev/null || true
     OMARCHY_GPU_LOCK_DIR=""
   fi
-  exec 9>&- 2>/dev/null || true
+  if [[ ${OMARCHY_GPU_LOCK_FD:-0} == 1 ]]; then
+    exec 9>&-
+    OMARCHY_GPU_LOCK_FD=0
+  fi
 }
 
 declare -gA OMARCHY_GPU_STATE=()
@@ -637,7 +641,10 @@ omarchy_cachyos_write_repo_file() {
     return 1
   fi
   chmod 0644 "$tmp"
-  mv -f "$tmp" "$OMARCHY_GPU_REPO_FILE"
+  if ! mv -f "$tmp" "$OMARCHY_GPU_REPO_FILE"; then
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 omarchy_cachyos_write_pacman_include() {
@@ -789,7 +796,10 @@ omarchy_cachyos_install_driver_file() {
     chmod 0644 "$tmp"
   fi
   printf '%s\n' "$content" >"$tmp"
-  mv -f "$tmp" "$path"
+  if ! mv -f "$tmp" "$path"; then
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 omarchy_cachyos_write_driver_config() {
@@ -1278,7 +1288,8 @@ omarchy_cachyos_abort() {
 omarchy_cachyos_apply_internal() {
   local branch tier ctx stamp backup planned preexisting
 
-  branch=$(omarchy_gpu_branch)
+  omarchy_gpu_branch >/dev/null
+  branch=${OMARCHY_GPU_BRANCH:-}
   case $branch in
     none)
       omarchy_cachyos_message "CachyOS GPU backend: no supported NVIDIA display device on this x86_64 machine; no changes made"
@@ -1552,7 +1563,7 @@ omarchy_cachyos_apply_internal() {
 }
 
 omarchy_cachyos_gpu_apply() {
-  local backend status
+  local backend branch status
 
   omarchy_cachyos_gpu_paths
   backend=$(omarchy_gpu_backend_resolve) || return 1
@@ -1560,6 +1571,26 @@ omarchy_cachyos_gpu_apply() {
     omarchy_cachyos_message "CachyOS GPU backend is not selected (backend=$backend); nothing to apply"
     return 0
   fi
+  omarchy_gpu_branch >/dev/null
+  branch=${OMARCHY_GPU_BRANCH:-}
+  case $branch in
+    none)
+      omarchy_cachyos_message "CachyOS GPU backend: no supported NVIDIA display device on this x86_64 machine; no changes made"
+      return 0
+      ;;
+    premaxwell)
+      omarchy_cachyos_message "CachyOS GPU backend: pre-Maxwell NVIDIA GPU (${OMARCHY_GPU_BRANCH_DEVICES}); no proprietary driver or repository changes made"
+      return 0
+      ;;
+    unsupported)
+      omarchy_cachyos_message "CachyOS GPU backend: unsupported NVIDIA device (${OMARCHY_GPU_BRANCH_DEVICES}); no changes made"
+      return 0
+      ;;
+    mixed)
+      omarchy_cachyos_error "CachyOS GPU backend: mixed/incompatible NVIDIA generations (${OMARCHY_GPU_BRANCH_DEVICES}); failing closed with no changes"
+      return 1
+      ;;
+  esac
   if [[ ${OMARCHY_GPU_SKIP_LOCK:-0} != 1 ]]; then
     omarchy_cachyos_lock || return 1
   fi

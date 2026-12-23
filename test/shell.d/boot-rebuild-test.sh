@@ -2,6 +2,7 @@
 
 set -euo pipefail
 
+# shellcheck disable=SC1091 # resolved relative to the test file at runtime
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 
 # omarchy-boot-rebuild on systemd-boot builds an initramfs per installed kernel
@@ -87,8 +88,9 @@ grep -q "missing; building one" "$test_tmp/out" || fail "a missing initramfs is 
 pass "a missing pre-built initramfs falls back to mkinitcpio"
 
 rebuild --initramfs "linux-zen=$test_tmp/prebuilt.img" || fail "a rebuild naming a kernel that isn't installed runs" "$(cat "$test_tmp/out")"
-[[ $(grep -c '^mkinitcpio' "$test_tmp/calls") == 2 ]] && ! grep -q 'from the image' "$test_tmp/calls" ||
+if [[ $(grep -c '^mkinitcpio' "$test_tmp/calls") != 2 ]] || grep -q 'from the image' "$test_tmp/calls"; then
   fail "a kernel that isn't installed gets nothing and the rest build" "$(cat "$test_tmp/calls")"
+fi
 grep -q "linux-zen isn't installed" "$test_tmp/out" || fail "the unused initramfs is reported" "$(cat "$test_tmp/out")"
 pass "a pre-built initramfs for a kernel that isn't installed is ignored"
 
@@ -219,3 +221,18 @@ run_confirm 1 "$test_tmp/no-key"
 grep -q -- '/usr/bin/omarchy-boot-rebuild --prebuilt' "$test_tmp/scheduled" ||
   fail "active live boot schedules background --prebuilt rebuild" "$(cat "$test_tmp/scheduled" 2>/dev/null || true)"
 pass "omarchy-boot-switch confirm schedules background rebuild for pre-built initramfs"
+
+# The opt-in CachyOS backend installs linux-cachyos alongside linux-omarchy;
+# the Omarchy boot pipeline must build and keep images for both.
+mkdir -p "$test_tmp/modules/7.3.9-1-cachyos"
+printf 'linux-cachyos\n' >"$test_tmp/modules/7.3.9-1-cachyos/pkgbase"
+touch "$test_tmp/modules/7.3.9-1-cachyos/.owned"
+printf 'k\n' >"$test_tmp/modules/7.3.9-1-cachyos/vmlinuz"
+rebuild || fail "a rebuild covers an installed linux-cachyos kernel" "$(cat "$test_tmp/out")"
+grep -qx "mkinitcpio 7.3.9-1-cachyos" "$test_tmp/calls" ||
+  fail "a rebuild runs mkinitcpio for linux-cachyos" "$(cat "$test_tmp/calls")"
+grep -qx "import linux-cachyos 7.3.9-1-cachyos built for 7.3.9-1-cachyos" "$test_tmp/calls" ||
+  fail "a rebuild imports the linux-cachyos boot image" "$(cat "$test_tmp/calls")"
+grep -qx "mkinitcpio 7.2.1" "$test_tmp/calls" ||
+  fail "a rebuild keeps building the linux-omarchy fallback image alongside linux-cachyos" "$(cat "$test_tmp/calls")"
+pass "omarchy-boot-rebuild builds and imports boot images for an installed linux-cachyos kernel"
