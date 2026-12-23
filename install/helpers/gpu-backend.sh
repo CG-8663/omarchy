@@ -36,6 +36,24 @@ OMARCHY_GPU_580XX_IDS="
 # Omarchy's stock detectors.
 OMARCHY_GPU_OPEN_EXTRA_IDS=""
 
+# CachyOS signing key identity (public facts; see NOTICE.md).
+OMARCHY_GPU_CACHYOS_KEY_ID=F3B607488DB35A47
+OMARCHY_GPU_CACHYOS_KEY_FPR=882DCFE48E2051D48E2562ABF3B607488DB35A47
+OMARCHY_GPU_CACHYOS_KEY_URL=https://raw.githubusercontent.com/CachyOS/CachyOS-PKGBUILDS/a4b99d76fd7de191c4fff078cec393512a6f2775/cachyos-keyring/cachyos.gpg
+OMARCHY_GPU_CACHYOS_KEY_SHA512=1933bb08294113c95ce05e608b5f1c8643e8f9afffc97e8bf479626440e31d451f54a5e92bbac6a20a991fa874eec47b36b2722b6529d87afb384bd2c32a5f30
+
+# CachyOS's public repository servers, from cachyos-mirrorlist 27-1 facts.
+OMARCHY_GPU_CACHYOS_MIRROR_CDN77=https://cdn77.cachyos.org/repo
+OMARCHY_GPU_CACHYOS_MIRROR_DOWNLOAD=https://download.cachyos.org/repo
+
+omarchy_gpu_cachyos_key() {
+  printf 'id=%s\nfpr=%s\nurl=%s\nsha512=%s\n' \
+    "$OMARCHY_GPU_CACHYOS_KEY_ID" \
+    "$OMARCHY_GPU_CACHYOS_KEY_FPR" \
+    "$OMARCHY_GPU_CACHYOS_KEY_URL" \
+    "$OMARCHY_GPU_CACHYOS_KEY_SHA512"
+}
+
 omarchy_gpu_trim() {
   local value=${1:-}
 
@@ -390,4 +408,209 @@ omarchy_gpu_state_value() {
   done <"$file"
   printf '%s\n' "$value"
   [[ -n $value ]]
+}
+
+# ── repository block planning ────────────────────────────────────────────────
+
+omarchy_gpu_bottom_include_block() {
+  cat <<'EOF'
+# Appended at the bottom, after [omarchy], [core], [extra], and [multilib], only
+# while OMARCHY_GPU_BACKEND=cachyos is active.
+Include = /etc/pacman.d/omarchy-cachyos-repos.conf
+EOF
+}
+
+omarchy_gpu_pacman_has_bottom_include() {
+  local pacman_conf=$1
+  local line seen_include=0
+
+  [[ -r $pacman_conf ]] || return 1
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ ^[[:space:]]*Include[[:space:]]*=[[:space:]]*/etc/pacman\.d/omarchy-cachyos-repos\.conf[[:space:]]*$ ]]; then
+      seen_include=1
+    elif ((seen_include)) && [[ $line =~ ^[[:space:]]*\[[^]]+\][[:space:]]*$ ]]; then
+      return 1
+    fi
+  done <"$pacman_conf"
+  ((seen_include))
+}
+
+omarchy_gpu_write_file() {
+  local file=$1 tmp
+  tmp=$(mktemp "${file}.omarchy.XXXXXX") || return 1
+  if [[ -e $file ]]; then
+    cp -p "$file" "$tmp" 2>/dev/null || true
+  else
+    chmod 0644 "$tmp" 2>/dev/null || true
+  fi
+  cat >"$tmp" || {
+    rm -f "$tmp"
+    return 1
+  }
+  mv -f "$tmp" "$file"
+}
+
+# Appends the managed bottom Include block to a pacman.conf copy, removing any
+# earlier copy of the managed lines first so it can only appear at the bottom.
+omarchy_gpu_append_bottom_include() {
+  local pacman_conf=$1
+  local line
+  local -a lines=()
+
+  [[ -e $pacman_conf ]] || : >"$pacman_conf" || return 1
+  while IFS= read -r line || [[ -n $line ]]; do
+    case $line in
+      "# Appended at the bottom, after [omarchy], [core], [extra], and [multilib], only" | \
+        "# while OMARCHY_GPU_BACKEND=cachyos is active." | \
+        "Include = /etc/pacman.d/omarchy-cachyos-repos.conf")
+        continue
+        ;;
+    esac
+    lines+=("$line")
+  done <"$pacman_conf"
+  while ((${#lines[@]} > 0)) && [[ -z ${lines[-1]} ]]; do
+    unset 'lines[-1]'
+  done
+
+  {
+    if ((${#lines[@]} > 0)); then
+      printf '%s\n' "${lines[@]}"
+      printf '\n'
+    fi
+    omarchy_gpu_bottom_include_block
+  } | omarchy_gpu_write_file "$pacman_conf"
+}
+
+omarchy_gpu_remove_bottom_include() {
+  local pacman_conf=$1
+  local line
+  local -a lines=()
+
+  [[ -e $pacman_conf ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    case $line in
+      "# Appended at the bottom, after [omarchy], [core], [extra], and [multilib], only" | \
+        "# while OMARCHY_GPU_BACKEND=cachyos is active." | \
+        "Include = /etc/pacman.d/omarchy-cachyos-repos.conf")
+        continue
+        ;;
+    esac
+    lines+=("$line")
+  done <"$pacman_conf"
+  while ((${#lines[@]} > 0)) && [[ -z ${lines[-1]} ]]; do
+    unset 'lines[-1]'
+  done
+  if ((${#lines[@]} > 0)); then
+    printf '%s\n' "${lines[@]}" | omarchy_gpu_write_file "$pacman_conf"
+  else
+    : | omarchy_gpu_write_file "$pacman_conf"
+  fi
+}
+
+# Prints the managed repo file content for the bootstrap or mirrorlist phase.
+# The sections are emitted in the given order (tier then generic cachyos).
+omarchy_gpu_render_repo_file() {
+  local mode=${1:-}
+  shift
+  local section arch_path mirrorlist first=1
+
+  case $mode in
+    bootstrap | mirrorlist) ;;
+    *) return 1 ;;
+  esac
+
+  for section; do
+    case $section in
+      cachyos)
+        arch_path="\$arch"
+        mirrorlist=cachyos-mirrorlist
+        ;;
+      cachyos-v3)
+        arch_path="\$arch_v3"
+        mirrorlist=cachyos-v3-mirrorlist
+        ;;
+      cachyos-v4 | cachyos-znver4)
+        arch_path="\$arch_v4"
+        mirrorlist=cachyos-v4-mirrorlist
+        ;;
+      *) return 1 ;;
+    esac
+
+    ((first)) || printf '\n'
+    first=0
+    printf '[%s]\n' "$section"
+    printf 'SigLevel = Required DatabaseOptional\n'
+    if [[ $mode == bootstrap ]]; then
+      printf 'Server = %s/%s/%s\n' "$OMARCHY_GPU_CACHYOS_MIRROR_CDN77" "$arch_path" "\$repo"
+      printf 'Server = %s/%s/%s\n' "$OMARCHY_GPU_CACHYOS_MIRROR_DOWNLOAD" "$arch_path" "\$repo"
+    else
+      printf 'Include = /etc/pacman.d/%s\n' "$mirrorlist"
+    fi
+  done
+}
+
+# True when gpg --with-colons output names the exact fingerprint.
+omarchy_gpu_key_fingerprint_present() {
+  local output=$1 expected=$2 line
+
+  while IFS= read -r line; do
+    if [[ $line == "fpr:::::::::$expected:" ]]; then
+      return 0
+    fi
+  done <<<"$output"
+  return 1
+}
+
+# True when gpg --with-colons output has a valid/ultimate public key entry.
+omarchy_gpu_key_output_trusted() {
+  local output=$1 line
+
+  while IFS= read -r line; do
+    if [[ $line == pub:f:* || $line == pub:u:* ]]; then
+      return 0
+    fi
+  done <<<"$output"
+  return 1
+}
+
+omarchy_gpu_pacman_etc_state() {
+  local etc=$1
+  local marker=$etc/omarchy/gpu-backend
+  local repo_file=$etc/pacman.d/omarchy-cachyos-repos.conf
+
+  [[ -f $marker && ! -L $marker ]] || return 1
+  [[ -f $repo_file && ! -L $repo_file ]] || return 1
+  ((EUID == 0)) || return 1
+  [[ $(stat -c '%u' -- "$repo_file" 2>/dev/null || echo "") == 0 ]] || return 1
+  [[ $(stat -c '%u' -- "$marker" 2>/dev/null || echo "") == 0 ]] || return 1
+  return 0
+}
+
+# Adds the managed bottom Include to a rendered pacman.conf only when the
+# target root's marker selects cachyos and its managed repo file exists as a
+# root-owned regular file. Invalid marker values are an error.
+omarchy_gpu_apply_pacman_include() {
+  local pacman_conf=$1 etc=$2
+  local backend
+
+  backend=$(OMARCHY_GPU_BACKEND='' OMARCHY_GPU_ETC_DIR="$etc" omarchy_gpu_backend_resolve) || return 1
+  [[ $backend == cachyos ]] || return 0
+  omarchy_gpu_pacman_etc_state "$etc" || return 0
+  omarchy_gpu_append_bottom_include "$pacman_conf"
+}
+
+# Fails closed when the backend marker selects cachyos and the rendered
+# pacman.conf no longer carries the managed bottom Include.
+omarchy_gpu_verify_pacman_include() {
+  local pacman_conf=$1 etc=$2
+  local backend
+
+  backend=$(OMARCHY_GPU_BACKEND='' OMARCHY_GPU_ETC_DIR="$etc" omarchy_gpu_backend_resolve) || return 1
+  [[ $backend == cachyos ]] || return 0
+  if ! omarchy_gpu_pacman_has_bottom_include "$pacman_conf"; then
+    echo "Error: OMARCHY_GPU_BACKEND=cachyos is active, but $pacman_conf no longer includes the managed CachyOS repositories at the bottom." >&2
+    echo "Restore 'Include = /etc/pacman.d/omarchy-cachyos-repos.conf' at the bottom of $pacman_conf, or run 'omarchy gpu backend rollback'." >&2
+    return 1
+  fi
+  return 0
 }

@@ -286,4 +286,108 @@ omarchy_gpu_state_value status "$work/var/state" >/dev/null
 [[ ! -e $work/state-pwned ]] || fail "state files are never sourced"
 pass "state files are parsed as data and never sourced"
 
+# ── repository, key and include planning ─────────────────────────────────────
+
+assert_eq "$(omarchy_gpu_cachyos_key | sed -n 's/^fpr=//p')" 882DCFE48E2051D48E2562ABF3B607488DB35A47 "the pinned key fingerprint is exposed"
+assert_eq "$(omarchy_gpu_cachyos_key | sed -n 's/^sha512=//p')" 1933bb08294113c95ce05e608b5f1c8643e8f9afffc97e8bf479626440e31d451f54a5e92bbac6a20a991fa874eec47b36b2722b6529d87afb384bd2c32a5f30 "the pinned key SHA-512 is exposed"
+omarchy_gpu_key_fingerprint_present $'pub:-:3072:1:F3B607488DB35A47:1628554460:::-:::scSC::::::23::0:\nfpr:::::::::882DCFE48E2051D48E2562ABF3B607488DB35A47:\nfpr:::::::::9149495EB47A04A82FF0BA6F9B71BE9D397982C5:' 882DCFE48E2051D48E2562ABF3B607488DB35A47 ||
+  fail "the exact key fingerprint is recognized in gpg colon output"
+if omarchy_gpu_key_fingerprint_present $'fpr:::::::::1111111111111111111111111111111111111111:' 882DCFE48E2051D48E2562ABF3B607488DB35A47; then
+  fail "a different key fingerprint is rejected"
+fi
+omarchy_gpu_key_output_trusted $'pub:f:3072:1:F3B607488DB35A47:1628554460:::-:::scSC::::::23::0:' ||
+  fail "a fully valid key is trusted"
+omarchy_gpu_key_output_trusted $'pub:u:4096:1:F2E4E7414F16F8EE:1700000000:::-:::scESC:' ||
+  fail "an ultimate key is trusted"
+if omarchy_gpu_key_output_trusted $'pub:-:3072:1:F3B607488DB35A47:1628554460:::-:::scSC::::::23::0:'; then
+  fail "an untrusted key is not trusted"
+fi
+pass "the pinned key fingerprint and trust parsers reject lookalikes"
+
+cat >"$work/pacman-template.conf" <<'EOF'
+[options]
+Architecture = auto
+
+[omarchy]
+Server = https://pkgs.omarchy.org/stable/$arch
+
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Include = /etc/pacman.d/mirrorlist
+
+[multilib]
+Include = /etc/pacman.d/mirrorlist
+EOF
+cp "$work/pacman-template.conf" "$work/pacman.conf"
+omarchy_gpu_append_bottom_include "$work/pacman.conf"
+omarchy_gpu_pacman_has_bottom_include "$work/pacman.conf" || fail "the bottom include is detected after appending"
+[[ $(tail -1 "$work/pacman.conf") == "Include = /etc/pacman.d/omarchy-cachyos-repos.conf" ]] ||
+  fail "the managed include is the last line of pacman.conf" "$(tail -3 "$work/pacman.conf")"
+cp "$work/pacman.conf" "$work/pacman.once"
+omarchy_gpu_append_bottom_include "$work/pacman.conf"
+cmp -s "$work/pacman.once" "$work/pacman.conf" || fail "appending the managed include twice is idempotent"
+omarchy_gpu_remove_bottom_include "$work/pacman.conf" || fail "removing the managed include succeeds"
+if omarchy_gpu_pacman_has_bottom_include "$work/pacman.conf"; then
+  fail "the managed include is gone after removal"
+fi
+cmp -s "$work/pacman-template.conf" "$work/pacman.conf" || fail "removing the managed include restores the original pacman.conf"
+cp "$work/pacman-template.conf" "$work/pacman-above.conf"
+{
+  printf 'Include = /etc/pacman.d/omarchy-cachyos-repos.conf\n\n'
+  cat "$work/pacman-template.conf"
+} >"$work/pacman-above.conf"
+if omarchy_gpu_pacman_has_bottom_include "$work/pacman-above.conf"; then
+  fail "an include above a repository section is not a bottom include"
+fi
+pass "the bottom Include block appends, removes and verifies idempotently at the bottom only"
+
+bootstrap_v4=$(omarchy_gpu_render_repo_file bootstrap cachyos-v4 cachyos)
+[[ $bootstrap_v4 == "[cachyos-v4]"$'\n'"SigLevel = Required DatabaseOptional"$'\n'"Server = https://cdn77.cachyos.org/repo/\$arch_v4/\$repo"$'\n'"Server = https://download.cachyos.org/repo/\$arch_v4/\$repo"$'\n\n'"[cachyos]"$'\n'"SigLevel = Required DatabaseOptional"$'\n'"Server = https://cdn77.cachyos.org/repo/\$arch/\$repo"$'\n'"Server = https://download.cachyos.org/repo/\$arch/\$repo" ]] ||
+  fail "the bootstrap repo file uses the official global servers and tier arch path" "$bootstrap_v4"
+final_v4=$(omarchy_gpu_render_repo_file mirrorlist cachyos-v4 cachyos)
+[[ $final_v4 == "[cachyos-v4]"$'\n'"SigLevel = Required DatabaseOptional"$'\n'"Include = /etc/pacman.d/cachyos-v4-mirrorlist"$'\n\n'"[cachyos]"$'\n'"SigLevel = Required DatabaseOptional"$'\n'"Include = /etc/pacman.d/cachyos-mirrorlist" ]] ||
+  fail "the final repo file uses signed mirrorlist Includes" "$final_v4"
+final_znver4=$(omarchy_gpu_render_repo_file mirrorlist cachyos-znver4 cachyos)
+[[ $final_znver4 == "[cachyos-znver4]"$'\n'"SigLevel = Required DatabaseOptional"$'\n'"Include = /etc/pacman.d/cachyos-v4-mirrorlist"$'\n\n'"[cachyos]"$'\n'"SigLevel = Required DatabaseOptional"$'\n'"Include = /etc/pacman.d/cachyos-mirrorlist" ]] ||
+  fail "znver4 uses the v4 mirrorlist for its tier section" "$final_znver4"
+final_generic=$(omarchy_gpu_render_repo_file mirrorlist cachyos)
+assert_eq "$final_generic" "[cachyos]"$'\n'"SigLevel = Required DatabaseOptional"$'\n'"Include = /etc/pacman.d/cachyos-mirrorlist" "the generic tier has only the generic section"
+[[ $final_v4 != *cachyos-core* && $final_v4 != *cachyos-extra* && $final_v4 != *cachyos-testing* && $final_v4 != *cachyos-toolchain* ]] ||
+  fail "no optimized rebuild, testing or toolchain repos are planned"
+assert_fails "an unknown repo section is refused" omarchy_gpu_render_repo_file mirrorlist unknown-repo
+pass "repo rendering maps tiers to signed mirrorlists and never adds rebuild/testing repos"
+
+mkdir -p "$work/guard/etc/omarchy" "$work/guard/etc/pacman.d"
+cp "$work/pacman-template.conf" "$work/guard/etc/pacman.conf"
+cp "$work/pacman-template.conf" "$work/guard/rendered.conf"
+printf 'arch\n' >"$work/guard/etc/omarchy/gpu-backend"
+printf '[cachyos]\n' >"$work/guard/etc/pacman.d/omarchy-cachyos-repos.conf"
+omarchy_gpu_apply_pacman_include "$work/guard/rendered.conf" "$work/guard/etc"
+if omarchy_gpu_pacman_has_bottom_include "$work/guard/rendered.conf"; then
+  fail "arch marker does not append the managed include"
+fi
+printf 'cachyos\n' >"$work/guard/etc/omarchy/gpu-backend"
+if omarchy_gpu_apply_pacman_include "$work/guard/rendered.conf" "$work/guard/etc"; then
+  if ((EUID == 0)); then
+    omarchy_gpu_pacman_has_bottom_include "$work/guard/rendered.conf" || fail "a root-owned managed repo file appends the include"
+  fi
+else
+  fail "the apply-pacman guard rejects only missing root-owned state"
+fi
+if ((EUID != 0)); then
+  skip "root-owned managed repo file guard requires root; exercising it as root in the Linux container"
+fi
+if omarchy_gpu_verify_pacman_include "$work/guard/etc/pacman.conf" "$work/guard/etc"; then
+  fail "refresh verification fails closed when the bottom include is absent"
+fi
+cp "$work/pacman.once" "$work/guard/etc/pacman.conf"
+omarchy_gpu_verify_pacman_include "$work/guard/etc/pacman.conf" "$work/guard/etc" ||
+  fail "refresh verification passes while the bottom include remains"
+printf 'arch\n' >"$work/guard/etc/omarchy/gpu-backend"
+omarchy_gpu_verify_pacman_include "$work/pacman-above.conf" "$work/guard/etc" ||
+  fail "refresh verification ignores the backend when it is arch"
+pass "the pacman guard preserves the managed repo include only on the opted-in root-owned path"
+
 echo "gpu-backend helper tests passed"
