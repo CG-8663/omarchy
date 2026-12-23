@@ -580,7 +580,6 @@ omarchy_gpu_pacman_etc_state() {
 
   [[ -f $marker && ! -L $marker ]] || return 1
   [[ -f $repo_file && ! -L $repo_file ]] || return 1
-  ((EUID == 0)) || return 1
   [[ $(stat -c '%u' -- "$repo_file" 2>/dev/null || echo "") == 0 ]] || return 1
   [[ $(stat -c '%u' -- "$marker" 2>/dev/null || echo "") == 0 ]] || return 1
   return 0

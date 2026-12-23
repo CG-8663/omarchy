@@ -14,6 +14,7 @@ source "$ROOT/install/helpers/gpu-backend.sh"
 stub_bin="$work/bin"
 mkdir -p "$stub_bin" "$work/etc"
 cp /dev/null "$work/lspci-called"
+REAL_STAT=$(command -v stat)
 
 # The helper asks Omarchy's stock detectors for platform and NVIDIA presence;
 # these stubs make only the environment-dependent parts controllable.
@@ -38,7 +39,15 @@ cat >"$stub_bin/mokutil" <<'SH'
 #!/bin/bash
 printf '%s\n' "${TEST_MOKUTIL:-SecureBoot disabled}"
 SH
-chmod +x "$stub_bin/uname" "$stub_bin/omarchy-hw-aarch64-n1x" "$stub_bin/lspci" "$stub_bin/mokutil"
+cat >"$stub_bin/stat" <<SH
+#!/bin/bash
+if [[ \${1:-} == "-c" && \${2:-} == "%u" && -n \${TEST_STAT_UID:-} ]]; then
+  printf '%s\n' "\$TEST_STAT_UID"
+  exit 0
+fi
+exec "$REAL_STAT" "\$@"
+SH
+chmod +x "$stub_bin/uname" "$stub_bin/omarchy-hw-aarch64-n1x" "$stub_bin/lspci" "$stub_bin/mokutil" "$stub_bin/stat"
 
 export PATH="$stub_bin:$ROOT/bin:$PATH"
 export TEST_LSPCI_LOG="$work/lspci-called"
@@ -369,21 +378,19 @@ if omarchy_gpu_pacman_has_bottom_include "$work/guard/rendered.conf"; then
   fail "arch marker does not append the managed include"
 fi
 printf 'cachyos\n' >"$work/guard/etc/omarchy/gpu-backend"
-if omarchy_gpu_apply_pacman_include "$work/guard/rendered.conf" "$work/guard/etc"; then
-  if ((EUID == 0)); then
-    omarchy_gpu_pacman_has_bottom_include "$work/guard/rendered.conf" || fail "a root-owned managed repo file appends the include"
-  fi
-else
-  fail "the apply-pacman guard rejects only missing root-owned state"
+TEST_STAT_UID=1000 omarchy_gpu_apply_pacman_include "$work/guard/rendered.conf" "$work/guard/etc"
+if omarchy_gpu_pacman_has_bottom_include "$work/guard/rendered.conf"; then
+  fail "a non-root-owned managed repo file does not append the include"
 fi
-if ((EUID != 0)); then
-  skip "root-owned managed repo file guard requires root; exercising it as root in the Linux container"
-fi
-if omarchy_gpu_verify_pacman_include "$work/guard/etc/pacman.conf" "$work/guard/etc"; then
+TEST_STAT_UID=0 omarchy_gpu_apply_pacman_include "$work/guard/rendered.conf" "$work/guard/etc" ||
+  fail "the apply-pacman guard accepts root-owned state"
+omarchy_gpu_pacman_has_bottom_include "$work/guard/rendered.conf" || fail "a root-owned managed repo file appends the include"
+cp "$work/pacman-template.conf" "$work/guard/rendered.conf"
+if omarchy_gpu_verify_pacman_include "$work/guard/etc/pacman.conf" "$work/guard/etc" 2>/dev/null; then
   fail "refresh verification fails closed when the bottom include is absent"
 fi
 cp "$work/pacman.once" "$work/guard/etc/pacman.conf"
-omarchy_gpu_verify_pacman_include "$work/guard/etc/pacman.conf" "$work/guard/etc" ||
+omarchy_gpu_verify_pacman_include "$work/guard/etc/pacman.conf" "$work/guard/etc" 2>/dev/null ||
   fail "refresh verification passes while the bottom include remains"
 printf 'arch\n' >"$work/guard/etc/omarchy/gpu-backend"
 omarchy_gpu_verify_pacman_include "$work/pacman-above.conf" "$work/guard/etc" ||
