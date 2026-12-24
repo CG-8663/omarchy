@@ -4,6 +4,8 @@
 
 The implementation is clean-room Omarchy shell code written from public facts. See [`NOTICE.md`](../NOTICE.md) for provenance and license findings. CachyOS's `chwd`, `cachyos-drm-awaiter`, `cachyos-hooks`, `cachyos-settings`, `cachyos-branding`, `systemd-boot-manager`, `cachyos-ananicy-rules`, `cachyos-rate-mirrors`, and CachyOS `pacman` are never installed or invoked. No CachyOS package is added to the default pacman templates, ISO offline mirror, `[omarchy]` repository, or prebuilt images.
 
+Intel GPU hardware setup is separate from `OMARCHY_GPU_BACKEND` and always runs as stock Omarchy hardware setup on Intel display devices; its clean-room profile engine is documented in [`INTEL-GPU.md`](INTEL-GPU.md).
+
 ## Behavior matrix
 
 | Switch | Hardware | Result |
